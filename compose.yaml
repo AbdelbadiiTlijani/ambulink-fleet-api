@@ -1,0 +1,155 @@
+name: ambulink
+
+
+
+x-hardening: &hardening
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: ["ALL"]
+
+services:
+  api:
+    build:
+      context: .
+      target: runtime
+    image: ambulink-api:local
+    <<: *hardening
+    read_only: true
+    tmpfs: ["/tmp"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?set it in .env}:${POSTGRES_PASSWORD:?set it in .env}@db:5432/${POSTGRES_DB:?set it in .env}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 256M }
+    networks: [edge, backend]
+
+# Base de données accessible uniquement via le réseau interne
+
+  db:
+    image: postgres:16.6-alpine
+    <<: *hardening
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]  
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set it in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set it in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 512M }
+    networks: [backend]
+
+  # Monitoring
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    profiles: [monitoring]
+    <<: *hardening
+    volumes:
+      - ./monitoring/prometheus:/etc/prometheus:ro
+      - promdata:/prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [edge, backend]
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    profiles: [monitoring]
+    <<: *hardening
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set it in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafanadata:/var/lib/grafana
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    depends_on: [prometheus]
+    restart: unless-stopped
+    networks: [edge, backend]
+
+  # Loadtest ( ici j'ai fait un test de charge simulant 500 ambulances simultanément)
+  
+  k6:
+    image: grafana/k6:0.55.0
+    profiles: [loadtest]
+    environment:
+      BASE_URL: http://api:8000
+      AMBULANCES: ${K6_AMBULANCES:-500}
+      INTERVAL_S: ${K6_INTERVAL_S:-5}
+      STEADY: ${K6_STEADY:-5m}
+    volumes:
+      - ./loadtest:/scripts
+    command: ["run", "--summary-export=/scripts/results/summary.json", "/scripts/fleet.js"]
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [backend]
+
+  # Test
+  db-test:
+    image: postgres:16.6-alpine
+    profiles: [test]
+    environment:
+      POSTGRES_USER: ambulink_test
+      POSTGRES_DB: ambulink_test
+      POSTGRES_HOST_AUTH_METHOD: trust  
+    tmpfs: ["/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ambulink_test -d ambulink_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    networks: [test]
+
+  tests:
+    build:
+      context: .
+      target: test
+    profiles: [test]
+    environment:
+      DATABASE_URL: postgresql+psycopg://ambulink_test@db-test:5432/ambulink_test
+    depends_on:
+      db-test:
+        condition: service_healthy
+    networks: [test]
+
+networks:
+  edge: {}                  
+  backend:
+    internal: true      
+  test:
+    internal: true
+# Volumes persistants
+volumes:
+  pgdata:
+  promdata:
+  grafanadata:

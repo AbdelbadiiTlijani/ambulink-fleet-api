@@ -1,0 +1,59 @@
+# Alert rules derived from the SLOs in docs/DEPLOYMENT_PLAN.md.
+# Locally they are visible at http://localhost:9090/alerts (no Alertmanager:
+# routing to an on-call tool only makes sense in a real environment).
+groups:
+  - name: ambulink-slo
+    rules:
+      # SLI: share of non-5xx responses on business routes.
+      - record: ambulink:http_error_ratio:rate5m
+        expr: |
+          sum(rate(http_requests_total{route=~"/ambulances.*",status=~"5.."}[5m]))
+          / clamp_min(sum(rate(http_requests_total{route=~"/ambulances.*"}[5m])), 1e-9)
+      - record: ambulink:http_error_ratio:rate1h
+        expr: |
+          sum(rate(http_requests_total{route=~"/ambulances.*",status=~"5.."}[1h]))
+          / clamp_min(sum(rate(http_requests_total{route=~"/ambulances.*"}[1h])), 1e-9)
+      - record: ambulink:location_update_latency_p95:rate5m
+        expr: |
+          histogram_quantile(0.95, sum by (le) (
+            rate(http_request_duration_seconds_bucket{route="/ambulances/{ambulance_id}/location"}[5m])
+          ))
+
+      - alert: AmbulinkApiDown
+        expr: up{job="ambulink-api"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "API scrape target down for 1 minute"
+
+      - alert: AmbulinkDatabaseUnreachable
+        expr: ambulink_database_up == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "Readiness probe cannot reach PostgreSQL"
+
+      # 99.5 % SLO => error budget 0.5 %. Burning it 14.4x faster than allowed
+      # exhausts 2 % of the monthly budget in 1 h: page someone.
+      - alert: AmbulinkErrorBudgetFastBurn
+        expr: |
+          ambulink:http_error_ratio:rate1h > (14.4 * 0.005)
+          and ambulink:http_error_ratio:rate5m > (14.4 * 0.005)
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "5xx ratio burns the 99.5 % error budget 14x too fast"
+
+      - alert: AmbulinkHighErrorRate
+        expr: ambulink:http_error_ratio:rate5m > 0.01
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "More than 1 % of /ambulances requests return 5xx"
+
+      - alert: AmbulinkSlowLocationUpdates
+        expr: ambulink:location_update_latency_p95:rate5m > 0.3
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "p95 location update latency above 300 ms for 10 minutes"

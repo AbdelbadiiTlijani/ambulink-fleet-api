@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint (ruff)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ruff==0.8.4
+      - run: ruff check .
+      - run: ruff format --check .
+
+  test-and-build:
+    name: Tests, image build, compose smoke test
+    runs-on: ubuntu-24.04
+    needs: lint
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use example configuration (CI only, no real secrets)
+        run: cp .env.example .env
+
+      - name: Validate Docker Compose configuration
+        run: docker compose --profile monitoring --profile loadtest --profile test config --quiet
+
+      - name: Run pytest against a throwaway PostgreSQL
+        run: docker compose --profile test run --rm --build tests
+
+      - name: Build the runtime image
+        run: docker compose build api
+
+      - name: Smoke test the stack (waits for health checks)
+        run: |
+          docker compose up -d --wait --wait-timeout 90
+          curl --fail --silent http://127.0.0.1:8000/health/ready
+          curl --fail --silent -X POST http://127.0.0.1:8000/ambulances \
+               -H 'Content-Type: application/json' -d '{"id":"AMB-0001"}'
+          curl --fail --silent -X PATCH http://127.0.0.1:8000/ambulances/AMB-0001/location \
+               -H 'Content-Type: application/json' -d '{"latitude":36.8,"longitude":10.18}'
+
+      - name: Logs on failure
+        if: failure()
+        run: docker compose --profile test logs --no-color
+
+      - name: Tear down
+        if: always()
+        run: docker compose --profile test down -v

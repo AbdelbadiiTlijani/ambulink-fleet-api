@@ -1,0 +1,25 @@
+[project]
+name = "ambulink-fleet-api"
+version = "1.0.0"
+description = "Fleet tracking API for AmbuLink (technical test ING-06)"
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "SIM"]
+ignore = ["B008"]  # FastAPI dependencies use calls in default arguments
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101"]  # assert is the point of a test
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+pythonpath = ["."]
+filterwarnings = [
+  # third-party deprecation inside starlette.testclient, not our code
+  "ignore:The anyio.abc.BlockingPortal alias is deprecated:DeprecationWarning",
+]
