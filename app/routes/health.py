@@ -13,7 +13,6 @@ router = APIRouter(prefix="/health", tags=["health"])
 
 @router.get("/live", summary="Liveness: the process is running")
 def live() -> dict[str, str]:
-    
     return {"status": "ok"}
 
 

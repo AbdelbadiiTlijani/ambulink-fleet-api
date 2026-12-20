@@ -17,7 +17,6 @@ class Ambulance(Base):
 
     __tablename__ = "ambulances"
     __table_args__ = (
-        
         CheckConstraint(f"status IN {STATUSES}", name="ck_ambulances_status"),
         CheckConstraint("latitude BETWEEN -90 AND 90", name="ck_ambulances_latitude"),
         CheckConstraint("longitude BETWEEN -180 AND 180", name="ck_ambulances_longitude"),

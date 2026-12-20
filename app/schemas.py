@@ -3,7 +3,6 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
-
 AMBULANCE_ID_PATTERN = r"^AMB-[0-9]{4,6}$"
 
 
