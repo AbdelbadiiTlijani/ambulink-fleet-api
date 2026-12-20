@@ -2,7 +2,7 @@
 
 PDF version: [DEPLOYMENT_PLAN.pdf](DEPLOYMENT_PLAN.pdf)
 
-Goal: 500+ ambulances sending one GPS position every 5 seconds, about 100 requests/s, with 99.5 % monthly availability. Numbers are targets or estimates to confirm in staging. The only measured figures come from the local k6 runs in the [README](../README.md#measured-results-20-dec-2026).
+Goal: 500+ ambulances sending one GPS position every 5 seconds, about 100 requests/s, with 99.5 % monthly availability. Numbers are targets or estimates to confirm in staging. The only measured figures come from the local k6 runs in the [README](../README.md#load-test-results).
 
 ```mermaid
 flowchart LR
